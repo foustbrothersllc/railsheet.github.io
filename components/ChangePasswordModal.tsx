@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { Modal } from "@/components/ui/Modal";
 import { createClient } from "@/lib/supabase/client";
 import { useState } from "react";
@@ -78,23 +79,21 @@ export function ChangePasswordModal({ open, onClose }: ChangePasswordModalProps)
             <label className="block text-xs uppercase tracking-wide text-yard-muted mb-1.5">
               New Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               minLength={6}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-card bg-yard-bg border border-yard-border focus:border-amber outline-none text-sm"
+              className="w-full h-11 pl-3.5 rounded-card bg-yard-bg border border-yard-border focus:border-amber outline-none text-sm"
             />
           </div>
           <div>
             <label className="block text-xs uppercase tracking-wide text-yard-muted mb-1.5">
               Confirm Password
             </label>
-            <input
-              type="password"
+            <PasswordInput
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-card bg-yard-bg border border-yard-border focus:border-amber outline-none text-sm"
+              className="w-full h-11 pl-3.5 rounded-card bg-yard-bg border border-yard-border focus:border-amber outline-none text-sm"
             />
             {confirmPassword.length > 0 && !passwordsMatch && (
               <p className="text-xs text-danger mt-1">Passwords do not match.</p>
