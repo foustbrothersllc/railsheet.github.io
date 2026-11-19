@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import Link from "next/link";
 import { useState } from "react";
 
@@ -91,25 +92,23 @@ export default function ResetWithCodePage() {
               <label className="block text-xs font-medium text-yard-muted mb-1.5 uppercase tracking-wide">
                 New Password
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={6}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full h-12 px-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none"
+                className="w-full h-12 pl-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-yard-muted mb-1.5 uppercase tracking-wide">
                 Confirm Password
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full h-12 px-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none"
+                className="w-full h-12 pl-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none"
               />
               {confirmPassword.length > 0 && !passwordsMatch && (
                 <p className="text-xs text-danger mt-1">Passwords do not match.</p>
