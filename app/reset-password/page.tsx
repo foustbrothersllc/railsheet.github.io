@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@/components/ui/Button";
+import { PasswordInput } from "@/components/ui/PasswordInput";
 import { createClient } from "@/lib/supabase/client";
 import { useEffect, useState } from "react";
 
@@ -95,27 +96,25 @@ export default function ResetPasswordPage() {
               <label className="block text-xs font-medium text-yard-muted mb-1.5 uppercase tracking-wide">
                 New Password
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 minLength={6}
                 disabled={!ready}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="w-full h-12 px-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none disabled:opacity-50"
+                className="w-full h-12 pl-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none disabled:opacity-50"
               />
             </div>
             <div>
               <label className="block text-xs font-medium text-yard-muted mb-1.5 uppercase tracking-wide">
                 Confirm Password
               </label>
-              <input
-                type="password"
+              <PasswordInput
                 required
                 disabled={!ready}
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}
-                className="w-full h-12 px-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none disabled:opacity-50"
+                className="w-full h-12 pl-4 rounded-card bg-yard-panel border border-yard-border text-yard-text focus:border-amber outline-none disabled:opacity-50"
               />
               {confirmPassword.length > 0 && !passwordsMatch && (
                 <p className="text-xs text-danger mt-1">Passwords do not match.</p>
