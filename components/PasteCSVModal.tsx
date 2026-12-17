@@ -3,7 +3,14 @@
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { createClient } from "@/lib/supabase/client";
-import { buildRows, inspectSheet, recomputeIssues } from "@/lib/importParser";
+import {
+  buildRows,
+  inspectSheet,
+  recomputeIssues,
+  ColumnMapping,
+  Field,
+  MAPPABLE_FIELDS,
+} from "@/lib/importParser";
 import { ParsedTrailerRow, Trailer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -26,9 +33,13 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
   const [stage, setStage] = useState<Stage>("paste");
   const [csvText, setCsvText] = useState("");
   const [rows, setRows] = useState<ParsedTrailerRow[]>([]);
-  // Column titles no field recognized. They're still ignored on import, but
-  // naming them here is what stops a column going missing silently.
-  const [unknownColumns, setUnknownColumns] = useState<string[]>([]);
+  // The sheet is kept after parsing so an unrecognized column can be assigned
+  // to a field here, without re-pasting.
+  const [headers, setHeaders] = useState<string[]>([]);
+  const [dataRows, setDataRows] = useState<unknown[][]>([]);
+  const [mapping, setMapping] = useState<ColumnMapping | null>(null);
+  // Columns explicitly dismissed, so they stop being asked about.
+  const [ignoredColumns, setIgnoredColumns] = useState<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [importedCount, setImportedCount] = useState(0);
   // Where this batch goes: straight onto the live At Rail list (existing
@@ -46,7 +57,10 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
     setStage("paste");
     setCsvText("");
     setRows([]);
-    setUnknownColumns([]);
+    setHeaders([]);
+    setDataRows([]);
+    setMapping(null);
+    setIgnoredColumns([]);
     setError(null);
     setImportedCount(0);
     setImportMode("at_rail");
@@ -86,13 +100,26 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
         return;
       }
 
+      setHeaders(sheet.headers);
+      setDataRows(sheet.dataRows);
+      setMapping(sheet.mapping);
+      setIgnoredColumns([]);
       setRows(buildRows(sheet.dataRows, sheet.mapping));
-      setUnknownColumns(sheet.unmappedHeaders);
       setStage("review");
     } catch (err) {
       console.error(err);
       setError("Couldn't parse that CSV. Make sure it's comma-separated.");
     }
+  }
+
+  /** Points `field` at this column and re-derives every row from the sheet. */
+  function assignColumn(colIndex: number, field: Field) {
+    if (!mapping) return;
+    const next: ColumnMapping = { ...mapping, [field]: colIndex };
+    setMapping(next);
+    // Re-derived from the sheet, so any per-row edits typed below are dropped:
+    // they were made against the previous columns.
+    setRows(buildRows(dataRows, next));
   }
 
   function updateRow(rowIndex: number, patch: Partial<ParsedTrailerRow>) {
@@ -221,6 +248,18 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
     setStage("done");
   }
 
+  // Columns no field is reading and that haven't been dismissed. Derived from
+  // the live mapping, so assigning one makes it drop off the list immediately.
+  const unknownColumns = mapping
+    ? headers
+        .map((label, index) => ({ label, index }))
+        .filter(
+          ({ index }) =>
+            !ignoredColumns.includes(index) &&
+            !MAPPABLE_FIELDS.some(({ field }) => mapping[field] === index)
+        )
+    : [];
+
   const validRows = rows.filter((r) => r.issues.length === 0);
   const problemRows = rows.filter((r) => r.issues.length > 0);
 
@@ -272,20 +311,57 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
           </div>
 
           {unknownColumns.length > 0 && (
-            <div className="bg-amber/10 border border-amber/30 rounded-card px-3 py-2.5">
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber mb-1">
-                <AlertTriangle size={13} />
-                {unknownColumns.length === 1 ? "Column not recognized" : "Columns not recognized"}
-              </p>
-              <p className="text-xs text-yard-text">
-                {unknownColumns.map((c) => `"${c}"`).join(", ")}
-              </p>
-              <p className="text-xs text-yard-faint mt-1">
-                Nothing from{" "}
-                {unknownColumns.length === 1 ? "this column" : "these columns"} is imported.
-                Rename the heading in your sheet to one Rail Sheet knows, or have the title
-                added to the importer.
-              </p>
+            <div className="bg-amber/10 border border-amber/30 rounded-card px-3 py-2.5 space-y-2.5">
+              <div>
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber">
+                  <AlertTriangle size={13} />
+                  {unknownColumns.length === 1
+                    ? "Column not recognized"
+                    : `${unknownColumns.length} columns not recognized`}
+                </p>
+                <p className="text-xs text-yard-faint mt-1">
+                  Tell it what each one is and the data comes in with the rest. Leave it and
+                  the column is skipped.
+                </p>
+              </div>
+
+              {unknownColumns.map(({ label, index }) => (
+                <div key={index} className="flex items-center gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-yard-text truncate">&quot;{label}&quot;</p>
+                    <p className="text-[11px] text-yard-faint truncate">
+                      {(() => {
+                        const sample = dataRows[0]?.[index];
+                        const text =
+                          sample === null || sample === undefined ? "" : String(sample).trim();
+                        return text ? `e.g. ${text}` : "no sample value";
+                      })()}
+                    </p>
+                  </div>
+                  <select
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value === "__skip") {
+                        setIgnoredColumns((c) => [...c, index]);
+                      } else if (e.target.value) {
+                        assignColumn(index, e.target.value as Field);
+                      }
+                    }}
+                    className="h-9 px-2 shrink-0 rounded-md bg-yard-bg border border-yard-border text-xs text-yard-text outline-none focus:border-amber"
+                  >
+                    <option value="">Use as…</option>
+                    {MAPPABLE_FIELDS.map(({ field, label: fieldLabel }) => (
+                      <option key={field} value={field}>
+                        {fieldLabel}
+                        {mapping && mapping[field] !== null
+                          ? ` (replaces ${headers[mapping[field] as number]})`
+                          : ""}
+                      </option>
+                    ))}
+                    <option value="__skip">Skip this column</option>
+                  </select>
+                </div>
+              ))}
             </div>
           )}
 
