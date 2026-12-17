@@ -1,6 +1,6 @@
 import { ParsedTrailerRow } from "@/lib/types";
 
-type Field =
+export type Field =
   | "equipment_number"
   | "pickup_number"
   | "origin"
@@ -193,13 +193,55 @@ export function recomputeIssues(rows: ParsedTrailerRow[]): ParsedTrailerRow[] {
   });
 }
 
+/** A column choice per field: the column's index in `headers`, or null for
+ * "this field isn't in the sheet". Indexes rather than header names, so two
+ * columns that happen to share a name don't collide. */
+export type ColumnMapping = Record<Field, number | null>;
+
+/** The fields a person can map by hand, in the order they're shown. */
+export const MAPPABLE_FIELDS: { field: Field; label: string; required: boolean }[] = [
+  { field: "equipment_number", label: "Equipment #", required: true },
+  { field: "pickup_number", label: "Pickup #", required: true },
+  { field: "origin", label: "Origin", required: false },
+  { field: "origin_sort_type", label: "Origin Sort", required: false },
+  { field: "destination", label: "Destination", required: false },
+  { field: "destination_sort_type", label: "Destination Sort", required: false },
+  { field: "load_percentage", label: "Load %", required: false },
+  { field: "due_date", label: "Unload / Due Date", required: false },
+];
+
+export interface SheetInspection {
+  /** Header text per column, blanks filled in as "Column N". */
+  headers: string[];
+  /** Data rows below the header row, blank rows dropped. */
+  dataRows: unknown[][];
+  /** What auto-detection worked out; the starting point for manual mapping. */
+  mapping: ColumnMapping;
+  /** Columns no field claimed — surfaced so a missed column isn't silent. */
+  unmappedHeaders: string[];
+}
+
+const EMPTY_MAPPING: ColumnMapping = {
+  equipment_number: null,
+  pickup_number: null,
+  origin: null,
+  origin_sort_type: null,
+  destination: null,
+  destination_sort_type: null,
+  load_percentage: null,
+  due_date: null,
+};
+
 /**
- * Takes a sheet already parsed as an array-of-arrays (XLSX's `header: 1`
- * mode, or a CSV split into raw rows) and turns it into cleaned trailer
- * rows, auto-detecting the header row and mapping columns by known aliases.
+ * Finds the header row and works out which column feeds which field, without
+ * parsing any values. Split out from parseSheetRows so the import UI can show
+ * the detected mapping, let someone correct it, and re-derive rows from the
+ * same sheet without re-parsing the text.
  */
-export function parseSheetRows(rawRows: unknown[][]): ParsedTrailerRow[] {
-  if (rawRows.length === 0) return [];
+export function inspectSheet(rawRows: unknown[][]): SheetInspection {
+  if (rawRows.length === 0) {
+    return { headers: [], dataRows: [], mapping: { ...EMPTY_MAPPING }, unmappedHeaders: [] };
+  }
 
   const headerRowIndex = findHeaderRowIndex(rawRows);
   const headerRow = rawRows[headerRowIndex] ?? [];
@@ -213,26 +255,40 @@ export function parseSheetRows(rawRows: unknown[][]): ParsedTrailerRow[] {
     .slice(headerRowIndex + 1)
     .filter((row) => row.some((c) => c !== null && c !== undefined && String(c).trim() !== ""));
 
-  let mapping = buildColumnMapping(headers);
+  const byName = buildColumnMapping(headers);
+  const mapping: ColumnMapping = { ...EMPTY_MAPPING };
+  (Object.keys(byName) as Field[]).forEach((field) => {
+    const header = byName[field];
+    if (header) {
+      const idx = headers.indexOf(header);
+      if (idx >= 0) mapping[field] = idx;
+    }
+  });
 
   // Fallback: if nothing matched equipment_number by header name, check
   // whether the first column's values actually look like equipment
   // identifiers before trusting it as a last resort.
-  if (!mapping.equipment_number && headers.length > 0) {
-    const firstHeader = headers[0];
+  if (mapping.equipment_number === null && headers.length > 0) {
     const sample = dataRows.slice(0, Math.min(10, dataRows.length));
-    const passCount = sample.filter((r) => looksLikeEquipmentId(r[0])).length;
-    if (passCount > 0) {
-      mapping = { ...mapping, equipment_number: firstHeader };
+    if (sample.some((r) => looksLikeEquipmentId(r[0]))) {
+      mapping.equipment_number = 0;
     }
   }
 
+  const claimed = new Set(
+    Object.values(mapping).filter((i): i is number => i !== null)
+  );
+  const unmappedHeaders = headers.filter((_, i) => !claimed.has(i));
+
+  return { headers, dataRows, mapping, unmappedHeaders };
+}
+
+/** Turns the sheet's data rows into cleaned trailer rows using `mapping`. */
+export function buildRows(dataRows: unknown[][], mapping: ColumnMapping): ParsedTrailerRow[] {
   const parsed = dataRows.map((row, i) => {
     const get = (field: Field) => {
-      const header = mapping[field];
-      if (!header) return null;
-      const colIndex = headers.indexOf(header);
-      return colIndex >= 0 ? row[colIndex] : null;
+      const col = mapping[field];
+      return col === null || col === undefined ? null : row[col] ?? null;
     };
 
     return {
@@ -250,4 +306,15 @@ export function parseSheetRows(rawRows: unknown[][]): ParsedTrailerRow[] {
   });
 
   return recomputeIssues(parsed);
+}
+
+/**
+ * Takes a sheet already parsed as an array-of-arrays (XLSX's `header: 1`
+ * mode, or a CSV split into raw rows) and turns it into cleaned trailer
+ * rows, auto-detecting the header row and mapping columns by known aliases.
+ */
+export function parseSheetRows(rawRows: unknown[][]): ParsedTrailerRow[] {
+  if (rawRows.length === 0) return [];
+  const { dataRows, mapping } = inspectSheet(rawRows);
+  return buildRows(dataRows, mapping);
 }
