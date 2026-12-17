@@ -3,14 +3,7 @@
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { createClient } from "@/lib/supabase/client";
-import {
-  buildRows,
-  inspectSheet,
-  recomputeIssues,
-  ColumnMapping,
-  MAPPABLE_FIELDS,
-} from "@/lib/importParser";
-import { ColumnMapper } from "@/components/ColumnMapper";
+import { buildRows, inspectSheet, recomputeIssues } from "@/lib/importParser";
 import { ParsedTrailerRow, Trailer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
@@ -33,12 +26,9 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
   const [stage, setStage] = useState<Stage>("paste");
   const [csvText, setCsvText] = useState("");
   const [rows, setRows] = useState<ParsedTrailerRow[]>([]);
-  // The sheet itself is kept around after parsing so the column mapping can be
-  // corrected and the rows re-derived without re-reading the pasted text.
-  const [headers, setHeaders] = useState<string[]>([]);
-  const [dataRows, setDataRows] = useState<unknown[][]>([]);
-  const [mapping, setMapping] = useState<ColumnMapping | null>(null);
-  const [unmappedHeaders, setUnmappedHeaders] = useState<string[]>([]);
+  // Column titles no field recognized. They're still ignored on import, but
+  // naming them here is what stops a column going missing silently.
+  const [unknownColumns, setUnknownColumns] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [importedCount, setImportedCount] = useState(0);
   // Where this batch goes: straight onto the live At Rail list (existing
@@ -56,10 +46,7 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
     setStage("paste");
     setCsvText("");
     setRows([]);
-    setHeaders([]);
-    setDataRows([]);
-    setMapping(null);
-    setUnmappedHeaders([]);
+    setUnknownColumns([]);
     setError(null);
     setImportedCount(0);
     setImportMode("at_rail");
@@ -99,23 +86,13 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
         return;
       }
 
-      setHeaders(sheet.headers);
-      setDataRows(sheet.dataRows);
-      setMapping(sheet.mapping);
-      setUnmappedHeaders(sheet.unmappedHeaders);
       setRows(buildRows(sheet.dataRows, sheet.mapping));
+      setUnknownColumns(sheet.unmappedHeaders);
       setStage("review");
     } catch (err) {
       console.error(err);
       setError("Couldn't parse that CSV. Make sure it's comma-separated.");
     }
-  }
-
-  function changeMapping(next: ColumnMapping) {
-    setMapping(next);
-    // Re-derive from the sheet. Any per-row fixes typed in below are dropped,
-    // because they were made against the previous column layout.
-    setRows(buildRows(dataRows, next));
   }
 
   function updateRow(rowIndex: number, patch: Partial<ParsedTrailerRow>) {
@@ -245,12 +222,6 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
   }
 
   const validRows = rows.filter((r) => r.issues.length === 0);
-  // Equipment # and Pickup # are written as NOT NULL, so block the import
-  // rather than letting it fail at the database.
-  const requiredUnmapped = mapping
-    ? MAPPABLE_FIELDS.filter((f) => f.required && mapping[f.field] === null)
-    : [];
-  const canImport = validRows.length > 0 && requiredUnmapped.length === 0;
   const problemRows = rows.filter((r) => r.issues.length > 0);
 
   return (
@@ -300,15 +271,21 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
             </span>
           </div>
 
-          {mapping && (
-            <div className="border border-yard-border rounded-card p-3">
-              <ColumnMapper
-                headers={headers}
-                firstDataRow={dataRows[0]}
-                mapping={mapping}
-                onChange={changeMapping}
-                unmappedHeaders={unmappedHeaders}
-              />
+          {unknownColumns.length > 0 && (
+            <div className="bg-amber/10 border border-amber/30 rounded-card px-3 py-2.5">
+              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber mb-1">
+                <AlertTriangle size={13} />
+                {unknownColumns.length === 1 ? "Column not recognized" : "Columns not recognized"}
+              </p>
+              <p className="text-xs text-yard-text">
+                {unknownColumns.map((c) => `"${c}"`).join(", ")}
+              </p>
+              <p className="text-xs text-yard-faint mt-1">
+                Nothing from{" "}
+                {unknownColumns.length === 1 ? "this column" : "these columns"} is imported.
+                Rename the heading in your sheet to one Rail Sheet knows, or have the title
+                added to the importer.
+              </p>
             </div>
           )}
 
@@ -408,7 +385,7 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
                 value={trainNumber}
                 onChange={(e) => setTrainNumber(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && canImport) {
+                  if (e.key === "Enter" && validRows.length > 0) {
                     e.preventDefault();
                     handleImport();
                   }
@@ -427,7 +404,7 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
             >
               Back
             </Button>
-            <Button className="flex-1" disabled={!canImport} onClick={handleImport}>
+            <Button className="flex-1" disabled={validRows.length === 0} onClick={handleImport}>
               {importMode === "train"
                 ? trainNumber.trim()
                   ? `Stage Train ${trainNumber.trim()} (${validRows.length})`
