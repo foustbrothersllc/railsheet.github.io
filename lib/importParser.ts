@@ -41,8 +41,12 @@ const ALIASES: Record<Field, string[]> = {
   ],
   load_percentage: ["load %", "load percent", "load percentage", "load", "%"],
   // Optional — not every sheet has this column, and that's fine; a row
-  // with no matching column just gets due_date: null.
-  due_date: ["due dt", "due date", "duedate", "due", "date due"],
+  // with no matching column just gets due_date: null. "Unload date" is what
+  // the rail sheets call it; the rest are older/other spellings.
+  due_date: [
+    "unload date", "unload dt", "unloaddate", "unload",
+    "due dt", "due date", "duedate", "due", "date due",
+  ],
 };
 
 const ALL_ALIASES = new Set(Object.values(ALIASES).flat());
