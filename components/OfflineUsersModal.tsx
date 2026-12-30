@@ -4,7 +4,7 @@ import { Modal } from "@/components/ui/Modal";
 import { UserRow } from "@/components/UserRow";
 import { Profile } from "@/lib/types";
 import { Search, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 
 interface OfflineUsersModalProps {
   open: boolean;
@@ -14,6 +14,10 @@ interface OfflineUsersModalProps {
   /** Who's on the presence channel right now, for the green dot. */
   onlineIds: Set<string>;
   currentProfileId: string;
+  /** Held by the parent so it survives opening someone's details and coming
+   * back. Cleared there when the popup is opened fresh from the sidebar. */
+  query: string;
+  onQueryChange: (q: string) => void;
   onEdit: (user: Profile) => void;
   onToggleAdmin: (e: React.MouseEvent, user: Profile) => void;
 }
@@ -29,16 +33,15 @@ export function OfflineUsersModal({
   users,
   onlineIds,
   currentProfileId,
+  query,
+  onQueryChange,
   onEdit,
   onToggleAdmin,
 }: OfflineUsersModalProps) {
-  const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Fresh search each time it opens, rather than reopening onto a stale filter.
   useEffect(() => {
     if (!open) return;
-    setQuery("");
     const t = setTimeout(() => inputRef.current?.focus(), 50);
     return () => clearTimeout(t);
   }, [open]);
@@ -68,14 +71,14 @@ export function OfflineUsersModal({
         <input
           ref={inputRef}
           value={query}
-          onChange={(e) => setQuery(e.target.value)}
+          onChange={(e) => onQueryChange(e.target.value)}
           placeholder="Search name or employee ID"
           className="w-full h-11 pl-9 pr-9 rounded-card bg-yard-panel border border-yard-border text-sm text-yard-text outline-none focus:border-amber"
         />
         {query && (
           <button
             onClick={() => {
-              setQuery("");
+              onQueryChange("");
               inputRef.current?.focus();
             }}
             aria-label="Clear search"
