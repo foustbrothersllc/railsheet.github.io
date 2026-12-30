@@ -17,6 +17,12 @@ export function UserSidebar({ currentProfile }: UserSidebarProps) {
   const [users, setUsers] = useState<Profile[]>([]);
   const [editingUser, setEditingUser] = useState<Profile | null>(null);
   const [showOffline, setShowOffline] = useState(false);
+  // Lifted out of the popup so the search survives a trip into someone's
+  // details and back.
+  const [rosterQuery, setRosterQuery] = useState("");
+  // True while a details card was opened from the roster, so closing it
+  // returns there instead of dumping you back on the board.
+  const [cameFromRoster, setCameFromRoster] = useState(false);
   const onlineIds = usePresence(currentProfile);
   const debounceRef = useRef<NodeJS.Timeout | null>(null);
   const lastDataRef = useRef<string>("");
@@ -75,10 +81,20 @@ export function UserSidebar({ currentProfile }: UserSidebarProps) {
   // else lives in the searchable popup rather than one long scrolling roster.
   const online = active.filter((u) => onlineIds.has(u.id));
 
-  /** Opening someone's details closes the popup so two modals never stack. */
+  /** Opening someone's details closes the popup so two modals never stack —
+   * closeDetails puts it back, search and all. */
   function editUser(user: Profile) {
+    if (showOffline) setCameFromRoster(true);
     setShowOffline(false);
     setEditingUser(user);
+  }
+
+  function closeDetails() {
+    setEditingUser(null);
+    if (cameFromRoster) {
+      setCameFromRoster(false);
+      setShowOffline(true);
+    }
   }
 
   async function approve(id: string, asAdmin: boolean) {
@@ -150,7 +166,10 @@ export function UserSidebar({ currentProfile }: UserSidebarProps) {
               Active Now ({online.length})
             </p>
             <button
-              onClick={() => setShowOffline(true)}
+              onClick={() => {
+                setRosterQuery("");
+                setShowOffline(true);
+              }}
               className="text-[11px] font-semibold uppercase tracking-wide text-amber hover:underline"
             >
               All Drivers ({active.length})
@@ -179,13 +198,15 @@ export function UserSidebar({ currentProfile }: UserSidebarProps) {
       <OfflineUsersModal
         open={showOffline}
         onClose={() => setShowOffline(false)}
+        query={rosterQuery}
+        onQueryChange={setRosterQuery}
         users={active}
         onlineIds={onlineIds}
         currentProfileId={currentProfile.id}
         onEdit={editUser}
         onToggleAdmin={toggleAdmin}
       />
-      <EditUserModal user={editingUser} onClose={() => setEditingUser(null)} />
+      <EditUserModal user={editingUser} onClose={closeDetails} />
     </aside>
   );
 }
