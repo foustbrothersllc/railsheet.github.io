@@ -14,6 +14,7 @@ import {
 import { ParsedTrailerRow, Trailer } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import {
+  DuplicateIncoming,
   DuplicateResolutionPanel,
   DuplicateRow,
   ResolvedFields,
@@ -27,6 +28,16 @@ interface PasteCSVModalProps {
 }
 
 type Stage = "paste" | "review" | "checking" | "duplicates" | "importing" | "done";
+
+/** A row written for an equipment number that already exists. Deliberately
+ * carries no `status`, so a re-import never moves a Departed trailer. */
+type MergedPayload = DuplicateIncoming & { equipment_number: string };
+
+/** What the upsert accepts: brand-new rows (which may set status) and merged
+ * rows for existing equipment (which never do). pickup_number is nullable here
+ * only to fit the merged shape — an existing row always has one, and new rows
+ * are blocked by validation before they get this far. */
+type UpsertRow = MergedPayload & { status?: "staged" };
 
 export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
   const supabase = createClient();
@@ -52,6 +63,8 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
   // are genuinely new and can go straight into the write.
   const [duplicates, setDuplicates] = useState<DuplicateRow[]>([]);
   const [freshRows, setFreshRows] = useState<ParsedTrailerRow[]>([]);
+  // Existing trailers whose incoming data raised no disagreement.
+  const [agreedRows, setAgreedRows] = useState<MergedPayload[]>([]);
 
   function reset() {
     setStage("paste");
@@ -67,6 +80,7 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
     setTrainNumber("");
     setDuplicates([]);
     setFreshRows([]);
+    setAgreedRows([]);
   }
 
   function handleClose() {
@@ -159,6 +173,41 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
     };
   }
 
+  /** Blank means "the new sheet says nothing here" — a missing column and an
+   * empty cell are treated the same, so neither can wipe a stored value. */
+  function isBlank(v: unknown) {
+    return v === null || v === undefined || String(v).trim() === "";
+  }
+
+  /**
+   * Combines what's stored with what was just imported, for one trailer.
+   *
+   * - new blank, old has a value  -> keep the old value, silently
+   * - new has a value, old blank  -> take the new value
+   * - both set and equal          -> nothing to decide
+   * - both set and different      -> a conflict, raised for the admin to settle
+   *
+   * So a re-import can only ever add information. It never removes any.
+   */
+  function mergeWithExisting(existing: Trailer, incoming: DuplicateIncoming) {
+    const merged: DuplicateIncoming = { ...incoming };
+    const conflictKeys: (keyof DuplicateIncoming)[] = [];
+
+    (Object.keys(incoming) as (keyof DuplicateIncoming)[]).forEach((key) => {
+      const oldVal = (existing as any)[key] ?? null;
+      const newVal = incoming[key];
+
+      if (isBlank(newVal)) {
+        (merged as any)[key] = oldVal;
+        return;
+      }
+      if (isBlank(oldVal)) return; // new information filling a gap
+      if (String(oldVal) !== String(newVal)) conflictKeys.push(key);
+    });
+
+    return { merged, conflictKeys };
+  }
+
   async function handleImport() {
     setStage("checking");
     const cleanRows = rows.filter((r) => r.issues.length === 0);
@@ -181,58 +230,74 @@ export function PasteCSVModal({ open, onClose }: PasteCSVModalProps) {
 
     const dups: DuplicateRow[] = [];
     const fresh: ParsedTrailerRow[] = [];
+    // Already-merged rows that need no decision — written as-is.
+    const agreed: MergedPayload[] = [];
+
     for (const r of cleanRows) {
       const match = existingByEquip.get(r.equipment_number!);
-      if (match) {
-        const p = rowToPayload(r);
+      if (!match) {
+        fresh.push(r);
+        continue;
+      }
+
+      const p = rowToPayload(r);
+      const incoming: DuplicateIncoming = {
+        pickup_number: p.pickup_number,
+        origin: p.origin,
+        origin_sort_type: p.origin_sort_type,
+        destination: p.destination,
+        destination_sort_type: p.destination_sort_type,
+        load_percentage: p.load_percentage,
+        due_date: p.due_date,
+        train_number: p.train_number,
+      };
+
+      const { merged, conflictKeys } = mergeWithExisting(match, incoming);
+
+      // train_number only counts as a disagreement when this batch is actually
+      // being staged as a numbered train; otherwise it's noise.
+      const realConflicts =
+        importMode === "train" ? conflictKeys : conflictKeys.filter((k) => k !== "train_number");
+
+      if (realConflicts.length === 0) {
+        agreed.push({ equipment_number: r.equipment_number!, ...merged });
+      } else {
         dups.push({
           equipment_number: r.equipment_number!,
           existing: match,
-          incoming: {
-            pickup_number: p.pickup_number,
-            origin: p.origin,
-            origin_sort_type: p.origin_sort_type,
-            destination: p.destination,
-            destination_sort_type: p.destination_sort_type,
-            load_percentage: p.load_percentage,
-            due_date: p.due_date,
-            train_number: p.train_number,
-          },
+          incoming,
+          conflictKeys: realConflicts,
+          merged,
         });
-      } else {
-        fresh.push(r);
       }
     }
 
     if (dups.length > 0) {
       setDuplicates(dups);
       setFreshRows(fresh);
+      setAgreedRows(agreed);
       setStage("duplicates");
       return;
     }
 
-    await writeImport(fresh.map(rowToPayload), {});
+    await writeImport([...fresh.map(rowToPayload), ...agreed], {});
   }
 
   async function writeImport(
-    freshPayload: ReturnType<typeof rowToPayload>[],
+    freshPayload: UpsertRow[],
     resolvedByEquip: Record<string, ResolvedFields>
   ) {
     setStage("importing");
 
-    const resolvedPayload = Object.entries(resolvedByEquip).map(([equipment_number, r]) => ({
-      equipment_number,
-      pickup_number: r.pickup_number ?? "",
-      origin: r.origin,
-      origin_sort_type: r.origin_sort_type,
-      destination: r.destination,
-      destination_sort_type: r.destination_sort_type,
-      load_percentage: r.load_percentage,
-      due_date: r.due_date,
-      train_number: r.train_number,
+    // Start from the merged row (old values already preserved) and lay the
+    // admin's picks for the disputed fields over the top.
+    const resolvedPayload = duplicates.map((d) => ({
+      equipment_number: d.equipment_number,
+      ...d.merged,
+      ...(resolvedByEquip[d.equipment_number] ?? {}),
     }));
 
-    const payload = [...freshPayload, ...resolvedPayload];
+    const payload = [...freshPayload, ...agreedRows, ...resolvedPayload];
 
     const { error } = await supabase
       .from("trailers")
